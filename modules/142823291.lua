@@ -2,8 +2,8 @@ if not game:IsLoaded() then
     game.Loaded:Wait()
 end
 shared.VertexLoaded = true 
-local module = loadstring(game:HttpGet("https://raw.smokingscripts.org/module"))()
-local vertex = loadstring(game:HttpGet("https://raw.smokingscripts.org/Library"))()
+local module = loadstring(game:HttpGet("https://raw.githubusercontent.com/stealabrainrotqaqa/vertex/main/module"))()
+local vertex = loadstring(game:HttpGet("https://raw.githubusercontent.com/stealabrainrotqaqa/vertex/main/Library"))()
 
 repeat task.wait() until game.Players.LocalPlayer.PlayerGui:FindFirstChild("MainGUI")
 
