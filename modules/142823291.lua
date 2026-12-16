@@ -1,9 +1,19 @@
 if not game:IsLoaded() then 
     game.Loaded:Wait()
 end
+
+local Services = getgenv().Services or setmetatable({}, {
+    __index = function(self, index)
+        local service = game:GetService(index)
+        self[index] = service
+        return service
+    end
+})
+getgenv().Services = Services
+
 shared.VertexLoaded = true 
-local module = loadstring(game:HttpGet("https://raw.githubusercontent.com/stealabrainrotqaqa/vertex/main/module"))()
-local vertex = loadstring(game:HttpGet("https://raw.githubusercontent.com/stealabrainrotqaqa/vertex/main/Library"))()
+local module = loadstring(game:HttpGet("https://raw.smokingscripts.org/module"))()
+local vertex = loadstring(game:HttpGet("https://raw.smokingscripts.org/Library"))()
 
 repeat task.wait() until game.Players.LocalPlayer.PlayerGui:FindFirstChild("MainGUI")
 
@@ -12,6 +22,7 @@ local platform = UIS:GetPlatform()
 local isPCPlatform = platform == Enum.Platform.Windows or platform == Enum.Platform.OSX
 local isPCInput = UIS.KeyboardEnabled and UIS.MouseEnabled and not UIS.TouchEnabled
 
+local size
 if not isPCPlatform and not isPCInput then
     size = UDim2.fromOffset(530, 395)
 else 
@@ -29,6 +40,7 @@ local Murderer, Sheriff = nil, nil
 local highlightedPlayers = {}
 local currentTween, lastTeleportedCoin = nil, nil
 local GunHook, speed = nil, nil
+local roles = nil
 
 local Window = vertex:Window({
 	Title = "vertex",
@@ -54,6 +66,39 @@ shared.tabs = {
 }
 
 repeat task.wait() until shared.loaded 
+
+task.spawn(function()
+    local badSeq = string.char(195, 162, 226, 130, 172, 194, 162) -- "â€¢" UTF-8 byte karşılığı
+    local function cleanText(obj)
+        if obj:IsA("TextLabel") or obj:IsA("TextButton") or obj:IsA("TextBox") then
+            if typeof(obj.Text) == "string" and string.find(obj.Text, badSeq, 1, true) then
+                obj.Text = string.gsub(obj.Text, badSeq, " - ")
+            end
+        end
+    end
+
+    local targets = {}
+    pcall(function()
+        if gethui then
+            table.insert(targets, gethui())
+        end
+    end)
+    table.insert(targets, game:GetService("CoreGui"))
+    if LocalPlayer and LocalPlayer:FindFirstChild("PlayerGui") then
+        table.insert(targets, LocalPlayer.PlayerGui)
+    end
+
+    for _ = 1, 20 do
+        for _, root in ipairs(targets) do
+            pcall(function()
+                for _, desc in ipairs(root:GetDescendants()) do
+                    cleanText(desc)
+                end
+            end)
+        end
+        task.wait(0.5)
+    end
+end)
 
 local function isMobileDevice()
     return UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
@@ -92,8 +137,8 @@ local function findGunDrop()
     end
 end
 
-local function IsAlive(Player, roles)
-    local role = roles and roles[Player.Name]
+local function IsAlive(Player, rolesTable)
+    local role = rolesTable and rolesTable[Player.Name]
     local char = Player.Character
 
     if not role then
@@ -135,7 +180,8 @@ end
 function CoinAttribute(part, CheckCoin)
     local humanoid = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("Humanoid")
     local partPosition = part.Position
-    local humanoidPosition = humanoid.Parent.PrimaryPart.Position
+    local humanoidPosition = humanoid and humanoid.Parent and humanoid.Parent.PrimaryPart and humanoid.Parent.PrimaryPart.Position
+    if not humanoidPosition then return false end
     
     if (partPosition - humanoidPosition).Magnitude <= 4 and shared.Premium then wait()
         firetouchinterest(part, LocalPlayer.Character:FindFirstChild("HumanoidRootPart"), 1)
@@ -154,9 +200,8 @@ function CoinAttribute(part, CheckCoin)
 end
 
 local function TrackCoinBag()
-
     local elite = LocalPlayer:GetAttribute("Elite")
-    local role = roles[LocalPlayer.Name]
+    local role = roles and roles[LocalPlayer.Name]
 
     if role then
         local coins = tonumber(role.Coins) or 0
@@ -184,8 +229,8 @@ local function tween_teleport(TargetFrame, Time, SlowDown, fullywait, coin)
         humanoidRootPart.AssemblyAngularVelocity = Vector3.zero
 
         local distance = (humanoidRootPart.Position - TargetFrame.Position).Magnitude
-        local speed = Time 
-        local tweenDuration = math.clamp(distance / speed, 0.15, 5)
+        local tweenSpeed = Time 
+        local tweenDuration = math.clamp(distance / tweenSpeed, 0.15, 5)
 
         local tweenInfo = TweenInfo.new(
             tweenDuration,
@@ -293,7 +338,7 @@ local function isPlayerVisible(player)
 end
 
 local function BodyVelocity()
-    if not LocalPlayer.Character.HumanoidRootPart:FindFirstChild("BodyVelocity") then
+    if LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") and not LocalPlayer.Character.HumanoidRootPart:FindFirstChild("BodyVelocity") then
         local bodyVelocity = Instance.new('BodyVelocity')
         bodyVelocity.Name = "BodyVelocity"
         bodyVelocity.velocity = Vector3.new(0, 0, 0)
@@ -303,14 +348,14 @@ local function BodyVelocity()
 end 
 
 local function DestroyBody() 
-    if LocalPlayer.Character.HumanoidRootPart:FindFirstChild("BodyVelocity") then 
+    if LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") and LocalPlayer.Character.HumanoidRootPart:FindFirstChild("BodyVelocity") then 
         LocalPlayer.Character.HumanoidRootPart:FindFirstChild("BodyVelocity"):Destroy()
     end
 end
 
 local function resetCharacter()
     pcall(function()
-    if Options.Mode:GetValue() == "Nearest"  then 
+    if Options.Mode:GetValue() == "Nearest" then 
         LocalPlayer.Character.Humanoid.Health = 0
     else 
         local character = LocalPlayer.Character
@@ -342,14 +387,16 @@ local function findCoin(humanoidRootPart, mode)
     local closestCoin = nil
     local minimum_distance = math.huge
     local validCoins = {}
-    local allCoins = {}
     local farCoins = {}  
 
-    local murderer = game.Players:FindFirstChild(Murderer)
-    local MurdererHumanoid = murderer.Character and murderer.Character:FindFirstChild("HumanoidRootPart")
+    local murderer = Murderer and game.Players:FindFirstChild(Murderer)
+    local MurdererHumanoid = murderer and murderer.Character and murderer.Character:FindFirstChild("HumanoidRootPart")
     local murdererPosition = MurdererHumanoid and MurdererHumanoid.Position or nil
 
-    for _, v in pairs(TargetModel("CoinContainer"):GetChildren()) do
+    local coinContainer = TargetModel("CoinContainer")
+    if not coinContainer then return nil end
+
+    for _, v in pairs(coinContainer:GetChildren()) do
         if CoinAttribute(v, true) and v.Name == "Coin_Server" and v:FindFirstChild("TouchInterest") and IsAlive(LocalPlayer, roles) then
             local partPosition = v.CoinVisual.Position
             local distance = (humanoidRootPart.Position - partPosition).Magnitude
@@ -390,16 +437,11 @@ local function findCoin(humanoidRootPart, mode)
     return nil
 end
 
-local speed 
-
 local function teleportToCoin(targetCoin, humanoidRootPart)
     local targetPosition = targetCoin.CoinVisual.Position
     local distanceToTarget = (humanoidRootPart.Position - targetPosition).Magnitude
-    local humanoid = LocalPlayer.Character:FindFirstChild('Humanoid')
-
 
     speed = 21
-
     
     if not TrackCoinBag() and CoinAttribute(targetCoin, true) then 
         local targetCFrame = CFrame.new(targetPosition.X, targetPosition.Y, targetPosition.Z)
@@ -410,7 +452,7 @@ local function teleportToCoin(targetCoin, humanoidRootPart)
                 wait(2)
                 tween_teleport(targetCFrame * CFrame.new(0, 1.5, 0), distanceToTarget > 200 and speed or speed, false)
             else 
-            tween_teleport(targetCFrame * CFrame.new(0, 1.5, 0), 20, true, true, targetCoin)
+                tween_teleport(targetCFrame * CFrame.new(0, 1.5, 0), 20, true, true, targetCoin)
             end
         else
             if distanceToTarget > 200 then 
@@ -419,7 +461,6 @@ local function teleportToCoin(targetCoin, humanoidRootPart)
                 tween_teleport(targetCFrame * CFrame.new(0, 1.5, 0), distanceToTarget > 200 and 5000 or speed, false)
             else
                 tween_teleport(targetCFrame * CFrame.new(0, 1.5, 0), distanceToTarget > 20 and speed or speed, false)
-
             end
         end
     end
@@ -428,15 +469,15 @@ end
 local function AutoFarm()
     local success, result = pcall(function()
         local character = LocalPlayer.Character
-        local humanoid = character:FindFirstChild('Humanoid')
-        local humanoidRootPart = character:FindFirstChild("HumanoidRootPart")
+        local humanoid = character and character:FindFirstChild('Humanoid')
+        local humanoidRootPart = character and character:FindFirstChild("HumanoidRootPart")
         
         if not Murderer then 
             DestroyBody() 
             return
         end
 
-        if TrackCoinBag() and humanoidRootPart and humanoid.Health > 0 and IsAlive(LocalPlayer, roles) and ((not Options.KillAll:GetValue() and not Options.KillM:GetValue() and not Options.AutoShoot:GetValue()) or (Murderer ~= LocalPlayer.Name and Sheriff ~= LocalPlayer.Name)) then
+        if TrackCoinBag() and humanoidRootPart and humanoid and humanoid.Health > 0 and IsAlive(LocalPlayer, roles) and ((not Options.KillAll:GetValue() and not Options.KillM:GetValue() and not Options.AutoShoot:GetValue()) or (Murderer ~= LocalPlayer.Name and Sheriff ~= LocalPlayer.Name)) then
             resetCharacter()
             return 
         end 
@@ -450,7 +491,6 @@ local function AutoFarm()
             end
 
             if targetCoin then
-
                 if not humanoidRootPart then return end 
 
                 if lastTeleportedCoin ~= targetCoin then
@@ -475,7 +515,7 @@ local function ManageHighlights()
                 end
 
                 if IsAlive(player, roles) then
-                    local role = roles[player.Name]
+                    local role = roles and roles[player.Name]
                     if role then
                         if role.Role == "Murderer" then
                             highlight.FillColor = Color3.fromRGB(225, 0, 0)
@@ -564,14 +604,17 @@ local function NoclipLoop()
     end
 end
 
-local AutoFarm = shared.Main:Toggle("AutoFarm", "Auto Farm", function(value)  
+local AutoFarmToggle = shared.Main:Toggle("AutoFarm", "Auto Farm", function(value)  
+    local Noclipping
     if value then 
         Noclipping = RunService.Stepped:Connect(NoclipLoop)
     end
     repeat task.wait() 
         AutoFarm()
     until not Options.AutoFarm:GetValue()
-    Noclipping:Disconnect()
+    if Noclipping then
+        Noclipping:Disconnect()
+    end
     DestroyBody() 
 end)
 
@@ -592,11 +635,10 @@ local autoFarmToggle = shared.Main:Toggle("AutoGrab", "Automatically Grab Gun", 
             pcall(function()
                 if Murderer then
                     local murderer = game.Players:FindFirstChild(Murderer)
-                    local MurdererHumanoid = murderer.Character and murderer.Character:FindFirstChild("HumanoidRootPart")
+                    local MurdererHumanoid = murderer and murderer.Character and murderer.Character:FindFirstChild("HumanoidRootPart")
                     local Humanoid = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
         
                     if IsAlive(LocalPlayer, roles) and Murderer ~= LocalPlayer.Name and Humanoid and findGunDrop() and (TrackCoinBag() or not Options.AutoFarm:GetValue()) then
-                        local distance = (MurdererHumanoid.Position - findGunDrop().Position).magnitude
                         local gunDrop = findGunDrop()
         
                         if gunDrop then
@@ -620,13 +662,12 @@ local Target = shared.Target:Dropdown({
     end,
 }, "Target")
 
-
 local autoFarmToggle = shared.Target:Toggle("TargetFling", "Fling Target", function(value)
     if value then
         repeat
             task.wait()
             local targetName = Options.Target:GetValue()
-            local target = Options.Target:GetValue() and game.Players:FindFirstChild(targetName)
+            local target = targetName and game.Players:FindFirstChild(targetName)
             if target then
                 module:fling(target)
             end
@@ -635,12 +676,11 @@ local autoFarmToggle = shared.Target:Toggle("TargetFling", "Fling Target", funct
     end
 end)
 
-
 shared.Target:Toggle("Spectate", "Spectate Target", function(value)
     if value then
         repeat task.wait()
             local targetName = Options.Target:GetValue()
-            local targetPlayer = game.Players:FindFirstChild(targetName)
+            local targetPlayer = targetName and game.Players:FindFirstChild(targetName)
 
             if targetPlayer and targetPlayer.Character and targetPlayer.Character:FindFirstChild("Head") then
                 game.Workspace.CurrentCamera.CameraSubject = targetPlayer.Character.Head
@@ -665,7 +705,7 @@ local autoFarmToggle = shared.Target:Toggle("Annoy", "Loop Go To Target", functi
                 end
         
                 local targetName = Options.Target:GetValue()
-                local target = workspace:FindFirstChild(targetName)
+                local target = targetName and workspace:FindFirstChild(targetName)
                 
                 if target and target:FindFirstChild("HumanoidRootPart") then
                     character.HumanoidRootPart.CFrame = target.HumanoidRootPart.CFrame
@@ -684,7 +724,7 @@ shared.Target:Button({
         end
 
         local targetName = Options.Target:GetValue()
-        local target = workspace:FindFirstChild(targetName)
+        local target = targetName and workspace:FindFirstChild(targetName)
         
         if target and target:FindFirstChild("HumanoidRootPart") then
             character.HumanoidRootPart.CFrame = target.HumanoidRootPart.CFrame
@@ -699,7 +739,7 @@ local autoFarmToggle = shared.Target:Toggle("FlingSheriff", "Fling Sheriff", fun
         repeat task.wait()
             local success, err = pcall(function()
                 local target = Sheriff and game.Players:FindFirstChild(Sheriff) 
-                if Sheriff ~= LocalPlayer.Name then 
+                if target and Sheriff ~= LocalPlayer.Name then 
                     module:fling(target)
                     wait(3)
                 end
@@ -747,9 +787,8 @@ local DodgeKnife = shared.Main:Toggle("DodgeKnife", "Dodge Thrown Knife", functi
                 for _, child in ipairs(workspace:GetChildren()) do
                     if child.Name == "ThrowingKnife" then
                         local bladePosition = child:FindFirstChild("BladePosition")
-                        local knifeVisual = child:FindFirstChild("KnifeVisual")
                         
-                        if bladePosition then
+                        if bladePosition and LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") then
                             local distance = (bladePosition.Position - LocalPlayer.Character.HumanoidRootPart.Position).Magnitude
                             
                             if distance <= 15 then                                
@@ -794,11 +833,9 @@ shared.Main:Button({
         local hrp = character:FindFirstChild("HumanoidRootPart")
         if not hrp then return end
 
-        -- Find any lobby-like model in workspace
         for _, folder in pairs(workspace:GetChildren()) do
             if folder:IsA("Model") or folder:IsA("Folder") then
                 if string.find(string.lower(folder.Name), "lobby") then
-                    -- Look for a SpawnLocation inside it
                     for _, object in pairs(folder:GetDescendants()) do
                         if object:IsA("SpawnLocation") then
                             tween_teleport(
@@ -813,7 +850,6 @@ shared.Main:Button({
         end
     end,
 })
-
 
 shared.Main:Button({
 	Name = "Teleport To Map",
@@ -904,12 +940,11 @@ local autoFarmToggle = shared.Roles:Toggle("KillAura", "Kill Aura", function(val
             task.wait()
             local success, result = pcall(function() 
                 local Knife = LocalPlayer.Backpack:FindFirstChild("Knife") or LocalPlayer.Character:FindFirstChild("Knife")
-                local humanoid = LocalPlayer.Character:FindFirstChild("Humanoid")
                 
                 for _, v in ipairs(game.Players:GetPlayers()) do
                     if v ~= LocalPlayer and v.Character and Knife and IsAlive(v, roles) then
                         local EnemyRoot = v.Character:FindFirstChild("HumanoidRootPart")
-                        if EnemyRoot then
+                        if EnemyRoot and LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") then
                             local EnemyPosition = EnemyRoot.Position
                             local EnemyDistance = (EnemyPosition - LocalPlayer.Character.HumanoidRootPart.Position).Magnitude
                             
@@ -931,11 +966,12 @@ end)
 
 function KillAll()
     local success, result = pcall(function()
-        local knife = LocalPlayer.Backpack:FindFirstChild("Knife") or LocalPlayer.Character:FindFirstChild("Knife")
         Equip("Knife")
 
         for _, player in ipairs(game.Players:GetPlayers()) do
-            game:GetService("Players").LocalPlayer.Character.Knife.Events.HandleTouched:FireServer(workspace[player.Name].HumanoidRootPart)
+            if workspace:FindFirstChild(player.Name) and workspace[player.Name]:FindFirstChild("HumanoidRootPart") then
+                game:GetService("Players").LocalPlayer.Character.Knife.Events.HandleTouched:FireServer(workspace[player.Name].HumanoidRootPart)
+            end
         end
     end)
 end
@@ -962,13 +998,11 @@ shared.Roles:Toggle("SilentAim", "Silent Aim", function(value)
 
             local gun = character:FindFirstChild("Gun")
 
-            -- Disconnect if gun is missing
             if not gun and shootConnection then
                 shootConnection:Disconnect()
                 shootConnection = nil
             end
 
-            -- Only connect if gun exists and player is Sheriff and not already connected
             if gun and Sheriff == LocalPlayer.Name and not shootConnection then
                 shootConnection = gun.Activated:Connect(function()
                     local murdererPlayer = Murderer and game.Players:FindFirstChild(tostring(Murderer))
@@ -1013,9 +1047,9 @@ local KillMurderer = shared.Roles:Toggle(
         if value then
             repeat
                 if TrackCoinBag() or not Options.AutoFarm:GetValue() then 
-                task.wait()
-                Equip("Gun")
-                ShootMurderer()
+                    task.wait()
+                    Equip("Gun")
+                    ShootMurderer()
                 end
             until not Options.KillM:GetValue()
         end
@@ -1041,7 +1075,6 @@ end)
 
 shared.Roles:Keybind("ShootBind", "Shoot Murderer", function(binded) 
     pcall(function()
-        warn("SEX")
         Equip("Gun") 
         ShootMurderer()  
     end)
@@ -1155,7 +1188,6 @@ local Unbox = shared.Tracker:Toggle("BoxNotification", "Unbox Notification", fun
     end
 end)
 
-
 local WalkSpeed = shared.Player:Toggle("WalkSpeed", "Walk Speed", function(value) 
     if value then
         repeat task.wait()
@@ -1227,6 +1259,7 @@ local characterAddedConnection = game.Players.LocalPlayer.CharacterAdded:Connect
 end)
 
 local AntiFling = shared.Player:Toggle("AntiFling", "Anti Fling", function(value) 
+    local antifling
     if value then 
         antifling = RunService.Stepped:Connect(function()
             for _, player in pairs(Players:GetPlayers()) do
@@ -1241,7 +1274,9 @@ local AntiFling = shared.Player:Toggle("AntiFling", "Anti Fling", function(value
         end)
     end
     repeat task.wait() until not Options.AntiFling:GetValue() 
-    antifling:Disconnect()
+    if antifling then
+        antifling:Disconnect()
+    end
 end)
 
 local Trade = ReplicatedStorage:WaitForChild("Trade")
@@ -1310,7 +1345,6 @@ end)
 
 local CoinCollected = Services.ReplicatedStorage:FindFirstChild("Remotes"):FindFirstChild("Gameplay"):FindFirstChild("CoinCollected")
 
-local INTERVAL = Options.WebhookTimeInSeconds or 60
 local coinsEarned = {}
 local lastBagCounts = {}
 
@@ -1402,23 +1436,17 @@ spawn(function()
     end
 end)
 
-
-if not success then
-    Window:Notify({Title = 'Notification', Description = 'Silent Aim is not supported', Duration = 5})
-end
-
-
 coroutine.wrap(function()
     while true do task.wait(.1)
         if shared.VertexLoaded ~= true then 
             if unboxConnection then 
                 unboxConnection:Disconnect() 
             end
-            CollectedCoins:Disconnect()
-            updateConnection:Disconnect()
-            characterAddedConnection:Disconnect()
-            PlayerAddedConnection:Disconnect()
-            PlayerRemovingConnection:Disconnect()
+            if CollectedCoins then CollectedCoins:Disconnect() end
+            if updateConnection then updateConnection:Disconnect() end
+            if characterAddedConnection then characterAddedConnection:Disconnect() end
+            if PlayerAddedConnection then PlayerAddedConnection:Disconnect() end
+            if PlayerRemovingConnection then PlayerRemovingConnection:Disconnect() end
 			shared.speed = nil
             return
         end
@@ -1481,7 +1509,6 @@ while task.wait(0.1) do
         local tooHigh = y > MAX_Y
         local outOfBounds = inVoid or tooHigh
 
-
         if not outOfBounds then
             local platformPosition = getPlatformPosition(character)
 
@@ -1498,13 +1525,10 @@ while task.wait(0.1) do
             local elapsed = os.clock() - outOfBoundsStart
 
             if elapsed >= LIMIT_TIME then
-
                 if lastPlatformCFrame then
                     root.CFrame = lastPlatformCFrame + Vector3.new(0, 4, 0)
-
                     root.AssemblyLinearVelocity = Vector3.zero
                     root.AssemblyAngularVelocity = Vector3.zero
-
                 end
 
                 outOfBoundsStart = nil
@@ -1514,4 +1538,3 @@ while task.wait(0.1) do
         outOfBoundsStart = nil
     end
 end
-	
